@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Питомец на двоих</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:500 16px Nunito,system-ui,sans-serif;background:#d5e8e4;color:#23313f}
+#app{max-width:430px;margin:auto;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+h1{font-size:24px;margin:8px 0 14px}
+button,input{font:800 15px Nunito,system-ui,sans-serif;border:0;border-radius:16px;padding:12px;background:#fff;color:#23313f}
+button{cursor:pointer}button:disabled{opacity:.5}
+.main{background:#5b3a8e;color:#fff;width:100%;margin-top:10px}
+.sel{outline:3px solid #5b3a8e}
+.row{display:flex;gap:8px;margin-bottom:10px}.row>*{flex:1;min-width:0}
+input{width:100%}
+.top{display:flex;justify-content:space-between;align-items:center}
+.coin{background:#f2b134;border-radius:20px;padding:5px 12px;font-weight:800}
+.room{border-radius:24px;overflow:hidden;margin:10px 0;background:linear-gradient(#fbe8c8 72%,#b9825a 72%)}
+.room svg{display:block;width:100%;max-height:38vh}
+.bar{display:grid;grid-template-columns:90px 1fr 34px;gap:8px;align-items:center;font-size:14px;margin:5px 0}
+.bar i{height:10px;border-radius:9px;background:#fff;overflow:hidden}.bar b{display:block;height:100%}
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.acts small{display:block;font-weight:500;font-size:12px}
+#msg{min-height:22px;text-align:center;margin:6px 0;font-size:14px}
+details{margin-top:14px;font-size:14px}
+.jump{animation:j .5s}@keyframes j{40%{transform:translateY(-12px)}}
+@media(prefers-reduced-motion:reduce){.jump{animation:none}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();
+const $=s=>document.querySelector(s), app=$('#app'), H=36e5, KEY='pet2';
+
+// Породы: цвет, второй цвет, форма ушей
+const PETS={
+ dog:{n:'Собака',i:'🐶',b:{corgi:['Корги','#e59a45','#fff4e2','up'],husky:['Хаски','#6f7f90','#fff','up'],taksa:['Такса','#8a4b2a','#c98a55','down']}},
+ cat:{n:'Кошка',i:'🐱',b:{siam:['Сиамская','#eadcc4','#5a4238','up'],brit:['Британская','#8d98a8','#b8c0cc','round'],ginger:['Рыжая','#ee9340','#c4621c','up']}},
+ bird:{n:'Птица',i:'🐦',b:{wavy:['Волнистый попугай','#6cc551','#f6e65a'],canary:['Канарейка','#ffd633','#f0a81e'],corella:['Корелла','#a9a7ad','#f7e27a']}}
+};
+// Правила ухода (на этапе 2 переедут на сервер)
+const ACTS={
+ feed:{n:'Кормить',need:'food',cd:3,coin:8,fx:{food:30}},
+ pet:{n:'Гладить',need:'mood',cd:.5,coin:3,fx:{mood:10}},
+ brush:{n:'Вычесать',need:'clean',cd:4,coin:6,fx:{clean:12,mood:4}},
+ wash:{n:'Мыть',need:'clean',cd:8,coin:10,fx:{clean:45,mood:-5}},
+ play:{n:'Играть',need:'mood',cd:2,coin:8,fx:{mood:25,food:-8}}
+};
+const LIMIT=60, clamp=(v,a=0,b=100)=>Math.max(a,Math.min(b,v));
+let S=null,shift=0,testAge=null,draft={sp:'dog',br:'corgi'};
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+const now=()=>Date.now()+shift;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+function tick(){
+ let h=Math.min((now()-S.t)/H,240);
+ while(h>0){
+  const d=Math.min(h,.25),s=S.stats;h-=d;
+  s.food=clamp(s.food-5*d);s.clean=clamp(s.clean-3*d);s.mood=clamp(s.mood-4*d);
+  s.health=clamp(s.health+(s.food<20||s.clean<20?-2:2)*d);
+ }
+ S.t=Math.max(S.t,now());
+ const day=new Date(now()).toDateString();
+ if(S.day!==day){S.day=day;S.earned=0}
+}
+const age=()=>testAge??clamp((now()-S.born)/(S.life*24*H),0,1);
+const stage=a=>a<.2?'малыш':a<.4?'подросток':a<.75?'взрослый':'старик';
+// плавный переход между опорными точками [возраст, значение]
+function mix(a,p){for(let i=1;i<p.length;i++)if(a<=p[i][0]){const[x,y]=p[i-1],[X,Y]=p[i];return y+(Y-y)*(a-x)/(X-x)}return p.at(-1)[1]}
+
+const el=(cx,cy,rx,ry,f,x='')=>`<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${f}" ${x}/>`;
+const path=(d,f,x='')=>`<path d="${d}" fill="${f}" ${x}/>`;
+const line=(d,c,w)=>path(d,'none',`stroke="${c}" stroke-width="${w}" stroke-linecap="round"`);
+
+function draw(a){
+ const [,c,c2,ear]=PETS[S.sp].b[S.br], bird=S.sp==='bird';
+ const size=mix(a,[[0,.6],[.3,.85],[.5,1],[1,.95]]), head=mix(a,[[0,1.22],[.4,1.02],[1,1]]);
+ const old=clamp((a-.65)/.25,0,1), eye=mix(a,[[0,9],[.4,7],[1,6]]), sad=S.stats.mood<30||S.stats.health<40;
+ let body='',face='';
+ if(bird){
+  body=path('M85 150 L60 188 L105 168Z',c)+line('M88 165v18M112 165v18','#d9822b',5)+el(100,132,38,44,c)+el(78,135,17,30,c2,'transform="rotate(18 78 135)"');
+  if(S.br==='corella')face+=path('M92 48 Q85 10 118 12 Q105 25 114 48Z',c2);
+  face+=el(100,78,34,32,S.br==='canary'?c:c2);
+  if(S.br==='corella')face+=el(76,88,8,8,'#f28a3c')+el(124,88,8,8,'#f28a3c');
+  if(S.br==='wavy')face+=line('M76 60q10-8 18-7M124 60q-10-8-18-7','#4a5a3a',3);
+ }else{
+  const long=S.br==='taksa'?62:S.br==='corgi'?50:40, siam=S.br==='siam', leg=siam?c2:c;
+  body=line(`M${100+long-8} 145 q34 -5 24 -42`,siam?c2:c,13)+el(100,148,long,30,c);
+  [-1,1].forEach(k=>body+=el(100+k*(long-16),176,11,13,leg));
+  if(S.br!=='taksa')body+=el(100,150,22,24,c2,siam?'opacity="0"':'');
+  const e=siam?c2:c;
+  [-1,1].forEach(k=>{const x=100+k*30;
+   face+=ear==='down'?el(100+k*42,88,13,32,c,`transform="rotate(${-k*18} ${100+k*42} 88)"`)
+    :ear==='round'?el(x,52,15,15,e):path(`M${x-k*14} 58 L${x+k*14} 25 L${x+k*16} 74Z`,e)});
+  face+=el(100,86,43,39,c);
+  if(S.br==='husky'||S.br==='corgi')face+=path('M100 52 Q108 90 134 100 Q100 140 66 100 Q92 90 100 52Z',c2);
+  if(siam)face+=el(100,96,27,23,c2,'opacity=".85"');
+  if(S.br==='ginger')face+=line('M100 50v14M87 53l3 11M113 53l-3 11',c2,4);
+  face+=el(100,104,20,14,'#fff',`opacity="${old*.75}"`);
+ }
+ const ey=bird?74:82, dx=bird?14:18;
+ [-1,1].forEach(k=>{const x=100+k*dx;
+  face+=el(x,ey,eye+2,eye+2,'#fff')+el(x,ey+1,eye-1,eye-1,'#23313f')+el(x+2,ey-2,2,2,'#fff');
+  if(old)face+=line(`M${x-9} ${ey-12}q9 -5 18 0`,'#fff',4).replace('/>',` opacity="${old}"/>`);
+  face+=`<g opacity="${clamp((a-.75)/.1,0,1)}">`+el(x,ey,13,13,'none','stroke="#7a5a2a" stroke-width="2.5"')+'</g>';
+ });
+ face+=bird?path('M90 86 Q100 80 110 86 L100 104Z','#f0932b'):el(100,98,7,5,'#3a2a2a')+line(sad?'M90 115q10-8 20 0':'M88 108q6 8 12 0q6 8 12 0','#3a2a2a',2.5);
+ const hy=bird?78:100;
+ return `<svg viewBox="0 0 200 200" role="img" aria-label="${stage(a)}">${el(100,188,55*size,7,'#0002')}<g transform="translate(100 188) scale(${size}) translate(-100 -188)">${body}<g transform="translate(100 ${hy}) scale(${head}) translate(-100 ${-hy})">${face}</g></g></svg>`;
+}
+
+function choose(){
+ const P=PETS[draft.sp];
+ app.innerHTML=`<h1>Кто будет жить у вас?</h1><div class="row">${Object.entries(PETS).map(([k,v])=>`<button data-sp="${k}" class="${k===draft.sp?'sel':''}">${v.i}<br>${v.n}</button>`).join('')}</div>
+ <div class="row" style="flex-direction:column">${Object.entries(P.b).map(([k,v])=>`<button data-br="${k}" class="${k===draft.br?'sel':''}">${v[0]}</button>`).join('')}</div><button class="main" id="next">Дальше</button>`;
+ app.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>{draft={sp:b.dataset.sp,br:Object.keys(PETS[b.dataset.sp].b)[0]};choose()});
+ app.querySelectorAll('[data-br]').forEach(b=>b.onclick=()=>{draft.br=b.dataset.br;choose()});
+ $('#next').onclick=naming;
+}
+function naming(){
+ app.innerHTML=`<h1>Как назовёте питомца?</h1><input id="nm" maxlength="16" placeholder="Имя"><button class="main" id="ok">Сохранить имя</button>`;
+ $('#ok').onclick=()=>{const name=$('#nm').value.trim();if(!name)return $('#nm').focus();
+  S={...draft,name,born:now(),life:27+Math.random()*4,t:now(),coins:0,earned:0,cd:{},stats:{food:60,clean:70,mood:70,health:100}};
+  tick();save();friend()};
+}
+function friend(){
+ app.innerHTML=`<h1>Хотите добавить друга в команду?</h1><p id="note">Вдвоём ухаживать проще: общий питомец и общие монеты.</p><button class="main" id="inv">Пригласить</button><button class="main" style="background:#fff;color:#23313f" id="skip">Пропустить</button>`;
+ $('#inv').onclick=()=>$('#note').textContent='Приглашения заработают на этапе 2, когда появится сервер. Пока нажмите «Пропустить».';
+ $('#skip').onclick=main;
+}
+function main(){
+ app.innerHTML=`<div class="top"><div><h1 style="margin:0" id="title"></h1><span id="st"></span></div><span class="coin" id="coins"></span></div>
+ <div class="room" id="room"></div><div id="bars"></div><div id="msg" aria-live="polite"></div>
+ <div class="acts">${Object.keys(ACTS).map(k=>`<button id="${k}"></button>`).join('')}</div>
+ <details><summary>Проверка (уберём перед запуском)</summary><p>Возраст <input type="range" id="ag" min="0" max="1" step=".01" value="${age()}"></p><button id="skipT">Прошло 3 часа</button> <button id="reset">Начать заново</button></details>`;
+ $('#title').textContent=S.name;
+ Object.keys(ACTS).forEach(k=>$('#'+k).onclick=()=>act(k));
+ $('#ag').oninput=e=>{testAge=+e.target.value;paint();update()};
+ $('#skipT').onclick=()=>{shift+=3*H;update();paint()};
+ $('#reset').onclick=()=>{try{localStorage.removeItem(KEY)}catch(e){}S=null;testAge=null;shift=0;choose()};
+ update();paint();
+}
+const paint=()=>{$('#room').innerHTML=draw(age())};
+function update(){
+ if(!$('#bars'))return;
+ tick();
+ $('#coins').textContent='🪙 '+S.coins;
+ $('#st').textContent=`${stage(age())}, сегодня ${S.earned} из ${LIMIT} монет`;
+ $('#bars').innerHTML=[['food','Сытость'],['clean','Чистота'],['mood','Настроение'],['health','Здоровье']].map(([k,n])=>{const v=Math.round(S.stats[k]);return `<div class="bar"><span>${n}</span><i><b style="width:${v}%;background:${v<30?'#d93d4a':v<60?'#f2a02c':'#2f9e6e'}"></b></i><span>${v}</span></div>`}).join('');
+ for(const[k,a]of Object.entries(ACTS)){
+  const left=Math.ceil(((S.cd[k]||0)-now())/6e4),b=$('#'+k);
+  b.disabled=left>0;b.innerHTML=`${a.n}<small>${left>0?`через ${left} мин`:`до +${a.coin} 🪙`}</small>`;
+ }
+}
+function act(k){
+ tick();const a=ACTS[k];
+ if((S.cd[k]||0)>now())return;
+ if(S.stats[a.need]>95){$('#msg').textContent=S.name+' пока этого не хочет';return}
+ const coin=S.stats[a.need]<90?Math.min(a.coin,LIMIT-S.earned):0;
+ for(const[s,v]of Object.entries(a.fx))S.stats[s]=clamp(S.stats[s]+v);
+ S.coins+=coin;S.earned+=coin;S.cd[k]=now()+a.cd*H;save();
+ $('#msg').textContent=coin?`+${coin} монет`:'Забота принята, монет в этот раз нет';
+ tg?.HapticFeedback?.impactOccurred('light');
+ update();paint();$('#room svg').classList.add('jump');
+}
+setInterval(()=>{update();if(S)save()},30000);
+S?main():choose();
+</script>
+</body>
+</html>
