@@ -1,0 +1,4 @@
+project_id = "pet-for-two"
+
+[functions.pet]
+verify_jwt = false
